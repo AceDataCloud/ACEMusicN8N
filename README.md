@@ -20,6 +20,10 @@ One complete two-track group is charged once; final failed or partial groups are
 
 Audio → Cover uses one successful caller-owned platform audio ID; Audio → Mashup uses exactly two distinct compatible owned audio IDs. Both use `acemusic-v1.1`, require Lyrics and Style, and accept optional Title and Audio Influence 1–100 (default 60). Use the track ID in the task data, not its group task ID. The service validates ownership and reference compatibility. If sources are rejected, report the error without automatically importing or substituting them. Complete two-track reference generations are billed once; failed imports and failed/partial generation groups are free under current service rules. Extension, stems and voice parameters remain outside this release.
 
+## Reference assets
+
+Asset → Upload imports an enabled MIDI, image or video type. Check the original task ID until it succeeds, then use its `data.id` and `data.type` in Audio → Create → Additional Fields with idea mode and v1.1. Asset → Get reads one asset. Asset → Get Many returns a page of owned assets, optionally filtered by type. Reads are free. Asset import and song generation are separately billed when successfully delivered.
+
 ## Development
 
 ```sh
