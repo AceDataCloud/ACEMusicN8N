@@ -379,6 +379,69 @@ test("n8n displays optional fields in the collection only on new nodes", () => {
   );
   assert.deepEqual(
     shown.map((field) => field.name),
-    ["model"],
+    ["model", "referenceAssetId", "referenceAssetType"],
   );
+});
+
+test("reference assets use the assets endpoint and the original idea action", async () => {
+  const cases = [
+    [
+      {
+        resource: "asset",
+        operation: "upload",
+        assetUrl: "https://example.com/song.mid",
+        assetType: "midi",
+      },
+      { task_id: "job" },
+      "/acemusic/assets",
+      {
+        action: "upload",
+        url: "https://example.com/song.mid",
+        type: "midi",
+        async: true,
+      },
+    ],
+    [
+      { resource: "asset", operation: "get", assetId: "a" },
+      { success: true, data: { id: "a" } },
+      "/acemusic/assets",
+      { action: "retrieve", id: "a" },
+    ],
+    [
+      { resource: "asset", operation: "getMany", assetFilter: "image" },
+      { items: [], count: 0 },
+      "/acemusic/assets",
+      { action: "retrieve", type: "image", page: 1, page_size: 20 },
+    ],
+    [
+      {
+        resource: "audio",
+        operation: "create",
+        prompt: "Music",
+        additionalFields: {
+          referenceAssetId: "a",
+          referenceAssetType: "image",
+        },
+      },
+      { task_id: "song" },
+      "/acemusic/audios",
+      {
+        action: "generate",
+        custom: false,
+        model: "acemusic-v1.1",
+        async: true,
+        prompt: "Music",
+        asset_id: "a",
+        asset_type: "image",
+      },
+    ],
+  ];
+  for (const [parameters, response, path, expected] of cases) {
+    const { ctx, calls } = context(parameters, response, 1.1);
+    await new AceMusic().execute.call(ctx);
+    assert.deepEqual(
+      calls.map((x) => [x.url, x.body]),
+      [["https://api.acedata.cloud" + path, expected]],
+    );
+  }
 });
