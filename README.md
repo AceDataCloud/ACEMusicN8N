@@ -8,7 +8,7 @@ In a self-hosted n8n instance, open **Settings → Community Nodes → Install**
 
 ## Credentials
 
-Acquire ACE Music or an authorized global application at [Ace Data Cloud](https://platform.acedata.cloud/console/applications?utm_source=npm&utm_medium=referral&utm_campaign=evergreen). Paste the API token without the Bearer prefix. The credential test only queries one task page and creates no music.
+Acquire ACE Music or an authorized global application at [Ace Data Cloud](https://platform.acedata.cloud/console/applications?utm_source=npm&utm_medium=referral&utm_campaign=evergreen). If the General Application card has no key, select **Create API Key**, then copy the key shown. For a dedicated application, open **Keys** to copy or create a key. Paste the API token without the Bearer prefix. The credential test only queries one task page and creates no music.
 
 ## Use the node
 
