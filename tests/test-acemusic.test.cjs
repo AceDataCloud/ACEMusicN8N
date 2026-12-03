@@ -5,7 +5,7 @@ const { taskResult } = require("../dist/nodes/AceMusic/helpers.js");
 const {
   AceDataAceMusicApi,
 } = require("../dist/credentials/AceDataAceMusicApi.credentials.js");
-function context(parameters, response, typeVersion = 1) {
+function context(parameters, response, typeVersion = 1, continueOnFail = false) {
   const calls = [];
   const ctx = {
     getInputData: () => [{ json: {} }],
@@ -16,7 +16,7 @@ function context(parameters, response, typeVersion = 1) {
       typeVersion,
       position: [0, 0],
     }),
-    continueOnFail: () => false,
+    continueOnFail: () => continueOnFail,
     helpers: {
       httpRequestWithAuthentication: async function (credential, request) {
         calls.push({ credential, ...request });
@@ -42,6 +42,7 @@ test("idea creation sends exactly one supported async request", async () => {
   const result = await new AceMusic().execute.call(ctx);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://api.acedata.cloud/acemusic/audios");
+  assert.equal(calls[0].disableFollowRedirect, true);
   assert.deepEqual(calls[0].body, {
     action: "generate",
     model: "acemusic-v1.1",
@@ -153,6 +154,85 @@ test("explicit processing group never becomes complete from nested success", () 
   });
   assert.equal(result.finished, false);
   assert.equal(result.status, "processing");
+  assert.equal(result.data[0].audio_url, "https://cdn.acedata.cloud/one.mp3");
+});
+
+test("task completion requires a finished time and the appropriate delivered result", () => {
+  const tracks = [
+    { state: "succeeded", audio_url: "https://example.com/one.mp3" },
+    { state: "succeeded", audio_url: "https://example.com/two.mp3" },
+  ];
+  const base = { id: "one", type: "audios", state: "succeeded", request: { action: "generate" },
+    response: { success: true, task_id: "one", data: tracks } };
+  for (const finished_at of [undefined, null, "1700000000", NaN, Infinity]) {
+    const pending = taskResult({ ...base, finished_at });
+    assert.equal(pending.status, "processing");
+    assert.equal(pending.finished, false);
+  }
+  assert.equal(taskResult({ ...base, finished_at: 1700000000 }).status, "succeeded");
+  const incomplete = taskResult({ ...base, finished_at: 1700000000,
+    response: { ...base.response, data: [tracks[0]] } });
+  assert.equal(incomplete.status, "failed");
+  assert.equal(incomplete.error.code, "incomplete_result");
+  assert.equal(incomplete.data[0].audio_url, tracks[0].audio_url);
+  const upload = taskResult({ ...base, finished_at: 1700000000, request: { action: "upload" },
+    response: { ...base.response, data: [tracks[0]] } });
+  assert.equal(upload.status, "succeeded");
+  const lyrics = taskResult({ id: "lyrics", type: "lyrics", state: "succeeded", finished_at: 1700000000,
+    response: { success: true, data: [{ title: "Home", text: "Words" }] } });
+  assert.equal(lyrics.status, "succeeded");
+  const asset = taskResult({ id: "asset", type: "assets", state: "succeeded", finished_at: 1700000000,
+    response: { success: true, data: { id: "asset-id", type: "midi" } } });
+  assert.equal(asset.status, "succeeded");
+});
+
+test("partial failure keeps delivered tracks and submission-unknown remains pending", () => {
+  const partial = taskResult({ id: "one", type: "audios", state: "partial_failed",
+    response: { success: false, error: { code: "partial" }, data: [{ state: "succeeded", audio_url: "https://example.com/one.mp3" }] } });
+  assert.equal(partial.status, "partial_failed");
+  assert.equal(partial.finished, true);
+  assert.equal(partial.successful, false);
+  assert.equal(partial.data.length, 1);
+  const unknown = taskResult({ id: "one", state: "submission_unknown", response: { success: false, data: [] } });
+  assert.equal(unknown.status, "submission_unknown");
+  assert.equal(unknown.finished, false);
+  const error = taskResult({ id: "one", error: { code: "failed" } });
+  assert.equal(error.status, "failed");
+  assert.equal(error.error.code, "failed");
+});
+
+test("synchronous lyrics and asset responses remain supported without a task finish timestamp", async () => {
+  const lyrics = context({ resource: "lyrics", operation: "create", prompt: "Home" },
+    { success: true, task_id: "lyric", status: "succeeded", data: [{ title: "Home", text: "Words" }] });
+  assert.equal((await new AceMusic().execute.call(lyrics.ctx))[0][0].json.status, "succeeded");
+  const asset = context({ resource: "asset", operation: "upload", assetType: "midi", assetUrl: "https://example.com/a.mid" },
+    { success: true, task_id: "asset", status: "succeeded", data: { id: "asset-id", type: "midi" } });
+  assert.equal((await new AceMusic().execute.call(asset.ctx))[0][0].json.data.id, "asset-id");
+  const invalid = context({ resource: "lyrics", operation: "create", prompt: "Home" },
+    { success: true, task_id: "lyric", status: "succeeded", data: [] });
+  assert.equal((await new AceMusic().execute.call(invalid.ctx))[0][0].json.error.code, "incomplete_result");
+});
+
+test("task queries reject wrong or duplicate IDs in simplified and raw modes", async () => {
+  for (const record of [
+    { id: "other", response: { task_id: "other" } },
+    { id: "requested", response: { task_id: "other" } },
+    { id: "requested", task_id: "other" },
+  ]) {
+    for (const simplify of [true, false]) {
+      const { ctx } = context({ resource: "task", operation: "get", taskId: "requested", simplify }, record);
+      await assert.rejects(new AceMusic().execute.call(ctx), /different task ID/);
+    }
+  }
+  const duplicate = context({ resource: "task", operation: "getMany", taskIds: "a,b" },
+    { items: [{ id: "a" }, { id: "a" }] }, 1, true);
+  const items = (await new AceMusic().execute.call(duplicate.ctx))[0];
+  assert.equal(items.length, 1);
+  assert.match(items[0].json.error, /duplicate task/);
+  const uuid = "abcdef12-3456-7890-abcd-ef1234567890";
+  const raw = { id: uuid, state: "processing", request: { prompt: "fixture" }, response: { task_id: uuid.toUpperCase() } };
+  const matching = context({ resource: "task", operation: "get", taskId: uuid.toUpperCase(), simplify: false }, raw);
+  assert.deepEqual((await new AceMusic().execute.call(matching.ctx))[0][0].json, raw);
 });
 
 test("custom mode requires a nonempty title before calling the API", async () => {

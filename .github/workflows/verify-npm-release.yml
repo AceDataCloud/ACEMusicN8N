@@ -1,0 +1,67 @@
+name: Verify npm release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing public npm version to verify
+        required: true
+        type: string
+      source_sha:
+        description: Expected npm gitHead
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PACKAGE_VERSION: ${{ inputs.version }}
+      VERSION_SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Verify registry bytes, source, icons and onboarding
+        run: node scripts/verify-npm-release.mjs
+      - name: Official provenance and package security scan
+        run: |
+          set -o pipefail
+          npx --yes @n8n/scan-community-package@0.38.0 "@acedatacloud/n8n-nodes-acemusic@$PACKAGE_VERSION" | tee artifacts/security-scan.log
+          grep -F 'has passed all security checks' artifacts/security-scan.log
+      - name: Install exact npm bytes in fresh n8n 2.42.3
+        run: |
+          docker run --rm --network none \
+            -v "$PWD/artifacts/published/package.tgz:/verified/package.tgz:ro" \
+            -v "$PWD/tests/load-workflow.json:/package/load-workflow.json:ro" \
+            -e N8N_DIAGNOSTICS_ENABLED=false \
+            -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
+            -e N8N_TEMPLATES_ENABLED=false \
+            --entrypoint sh n8nio/n8n:2.42.3 -ec '
+              mkdir -p /home/node/.n8n/nodes
+              npm install --prefix /home/node/.n8n/nodes --offline --legacy-peer-deps --ignore-scripts --no-audit --no-fund /verified/package.tgz
+              export NODE_PATH=/usr/local/lib/node_modules/n8n/node_modules
+              export N8N_USER_FOLDER=/home/node
+              n8n import:workflow --input=/package/load-workflow.json
+              if n8n execute --id=aceMusicSmokeTest >/tmp/n8n-load.log 2>&1; then
+                echo "Expected execution to stop before an API request" >&2
+                exit 1
+              fi
+              if grep -Eiq "unrecognized node|unknown node|cannot find module|error loading|failed to load" /tmp/n8n-load.log; then
+                tail -n 40 /tmp/n8n-load.log >&2
+                exit 1
+              fi
+              grep -Eiq "credential.*(not set|not found|missing|not configured|not available|required)|no credential|does not have any credentials" /tmp/n8n-load.log
+              echo "PASS: exact npm package loaded and stopped before an API call"
+            ' | tee artifacts/n8n-published-load.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acemusic-npm-verification
+          path: |
+            artifacts/published/receipt.json
+            artifacts/security-scan.log
+            artifacts/n8n-published-load.log

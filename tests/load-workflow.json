@@ -1,0 +1,34 @@
+{
+  "id": "aceMusicSmokeTest",
+  "name": "ACE Music package smoke",
+  "nodes": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "get",
+      "name": "Get Task",
+      "type": "@acedatacloud/n8n-nodes-acemusic.aceMusic",
+      "typeVersion": 1.1,
+      "position": [240, 0],
+      "parameters": {
+        "resource": "task",
+        "operation": "get",
+        "taskId": "fixture-task",
+        "simplify": true
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [[{ "node": "Get Task", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}
