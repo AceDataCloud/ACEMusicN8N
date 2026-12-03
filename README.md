@@ -10,6 +10,10 @@ In a self-hosted n8n instance, open **Settings → Community Nodes → Install**
 
 Acquire ACE Music or an authorized global application at [Ace Data Cloud](https://platform.acedata.cloud/console/applications?utm_source=npm&utm_medium=referral&utm_campaign=evergreen). If the General Application card has no key, select **Create API Key**, then copy the key shown. For a dedicated application, open **Keys** to copy or create a key. Paste the API token without the Bearer prefix. The credential test only queries one task page and creates no music.
 
+Use the copy button marked **1**, or **Manage Keys** marked **2** to create a separate key.
+
+![Copy an application API key or open Manage Keys](https://raw.githubusercontent.com/AceDataCloud/SunoDify/8d3d03570e73324220f111f7fe343da0792a8071/_assets/tutorial/get-api-key-en.png)
+
 ## Use the node
 
 Choose Audio → Create. The default model is `acemusic-v1.1`; choose **Additional Fields → Model** to use `acemusic-v1`. Idea mode accepts a prompt; Custom Lyrics uses Prompt as lyrics and requires both Style and Title. Optional lyric style, upload details, reference title and audio influence also appear under **Additional Fields** for the corresponding operation. Existing version 1 nodes keep their original fields and behavior; newly added nodes use version 1.1. The create operation submits once and returns a task ID. Use Task → Get or Get Many after a Wait node, and continue querying that same ID until `finished` is true. Do not retry Create because a task is processing or a request times out.
