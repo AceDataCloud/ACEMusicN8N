@@ -75,7 +75,81 @@ export class AceMusic implements INodeType {
           index,
           true,
         ) as boolean;
-        if (resource === "task") {
+        if (resource === "asset") {
+          let body: IDataObject;
+          if (operation === "upload") {
+            const url = new URL(
+              requiredText(
+                this.getNodeParameter("assetUrl", index),
+                "File URL",
+              ),
+            );
+            if (
+              url.protocol !== "https:" ||
+              url.username ||
+              url.password ||
+              url.hash
+            )
+              throw new NodeOperationError(
+                this.getNode(),
+                "Provide a public HTTPS file URL",
+              );
+            body = {
+              action: "upload",
+              type: this.getNodeParameter("assetType", index),
+              url: url.href,
+              async: true,
+            };
+          } else if (operation === "get") {
+            body = {
+              action: "retrieve",
+              id: requiredText(
+                this.getNodeParameter("assetId", index),
+                "Asset ID",
+              ),
+            };
+          } else if (operation === "getMany") {
+            const filter = this.getNodeParameter("assetFilter", index, "");
+            body = {
+              action: "retrieve",
+              page: this.getNodeParameter("assetPage", index, 1),
+              page_size: this.getNodeParameter("assetPageSize", index, 20),
+              ...(filter ? { type: filter } : {}),
+            };
+          } else
+            throw new NodeOperationError(
+              this.getNode(),
+              "Select a supported asset operation",
+            );
+          const response = await request(
+            this,
+            "aceDataAceMusicApi",
+            "/acemusic/assets",
+            body,
+          );
+          if (!simplify) result.push(...output(this, [response], index));
+          else if (operation === "getMany") {
+            if (!Array.isArray(response.items))
+              throw new NodeOperationError(
+                this.getNode(),
+                "Expected an asset page",
+              );
+            result.push(...output(this, response.items.map(object), index));
+          } else if (operation === "get")
+            result.push(...output(this, [object(response.data)], index));
+          else
+            result.push(
+              ...output(
+                this,
+                [
+                  response.data
+                    ? taskResult(response)
+                    : submissionResult(response),
+                ],
+                index,
+              ),
+            );
+        } else if (resource === "task") {
           let body: IDataObject;
           if (operation === "get") {
             body = {
@@ -193,7 +267,23 @@ export class AceMusic implements INodeType {
                   this.getNodeParameter("style", index),
                   "Style",
                 );
-              } else body.prompt = prompt;
+              } else {
+                body.prompt = prompt;
+                const id = String(optional("referenceAssetId", "")).trim();
+                const type = optional("referenceAssetType", "");
+                if (id || type) {
+                  if (
+                    !id ||
+                    !["midi", "image", "video"].includes(String(type)) ||
+                    body.model !== "acemusic-v1.1"
+                  )
+                    throw new NodeOperationError(
+                      this.getNode(),
+                      "Select an asset ID and type with ACE Music v1.1",
+                    );
+                  Object.assign(body, { asset_id: id, asset_type: type });
+                }
+              }
             } else if (operation === "upload") {
               const audioUrl = requiredText(
                 this.getNodeParameter("audioUrl", index),

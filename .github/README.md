@@ -10,11 +10,11 @@ In a self-hosted n8n instance, open **Settings → Community Nodes → Install**
 
 ## Credentials
 
-Sign in to [Applications](https://platform.acedata.cloud/console/applications?utm_source=github&utm_medium=referral&utm_campaign=evergreen) and open **General Application**. Click the copy button to the right of **API KEY**.
+Acquire ACE Music or an authorized global application at [Ace Data Cloud](https://platform.acedata.cloud/console/applications?utm_source=github&utm_medium=referral&utm_campaign=evergreen). If the General Application card has no key, select **Create API Key**, then copy the key shown. For a dedicated application, open **Keys** to copy or create a key. Paste the API token without the Bearer prefix. The credential test only queries one task page and creates no music.
 
-![Copy the API key from General Application](https://cdn.acedata.cloud/dvc3cg.jpg)
+Use the copy button marked **1**, or **Manage Keys** marked **2** to create a separate key.
 
-Confirm the key can access ACE Music. In n8n, paste its raw value into **API Token** in the **ACE Music API** credential. n8n adds the `Bearer` prefix for you. The credential test queries a task page and creates no music.
+![Copy an application API key or open Manage Keys](https://raw.githubusercontent.com/AceDataCloud/SunoDify/8d3d03570e73324220f111f7fe343da0792a8071/_assets/tutorial/get-api-key-en.png)
 
 ## Use the node
 
@@ -25,6 +25,10 @@ Lyrics → Create returns an editable title/text draft. It is a separately bille
 One complete two-track group is charged once; final failed or partial groups are free. Queries are free, require authorization, and remain available at zero balance. Inspect `successful`, `status`, `error` and `data` before downloading completed audio. Audio → Upload imports one MP3 track from a public HTTPS MP3 URL as a separate priced operation; optional Name and Anchor Audio ID preserve an existing owned source for later reference use. Wait for its task to succeed before using the returned platform audio ID. Upload never creates a cover implicitly.
 
 Audio → Cover uses one successful caller-owned platform audio ID; Audio → Mashup uses exactly two distinct compatible owned audio IDs. Both use `acemusic-v1.1`, require Lyrics and Style, and accept optional Title and Audio Influence 1–100 (default 60). Use the track ID in the task data, not its group task ID. The service validates ownership and reference compatibility. If sources are rejected, report the error without automatically importing or substituting them. Complete two-track reference generations are billed once; failed imports and failed/partial generation groups are free under current service rules. Extension, stems and voice parameters remain outside this release.
+
+## Reference assets
+
+Asset → Upload imports an enabled MIDI, image or video type. Check the original task ID until it succeeds, then use its `data.id` and `data.type` in Audio → Create → Additional Fields with idea mode and v1.1. Asset → Get reads one asset. Asset → Get Many returns a page of owned assets, optionally filtered by type. Reads are free. Asset import and song generation are separately billed when successfully delivered.
 
 ## Development
 

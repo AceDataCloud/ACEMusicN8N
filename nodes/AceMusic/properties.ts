@@ -1,5 +1,10 @@
 import type { INodeProperties } from "n8n-workflow";
 
+const assetTypes = [
+  { name: "Image", value: "image" },
+  { name: "MIDI", value: "midi" },
+  { name: "Video", value: "video" },
+];
 const fields: INodeProperties[] = [
   {
     displayName: "Resource",
@@ -8,6 +13,7 @@ const fields: INodeProperties[] = [
     default: "audio",
     noDataExpression: true,
     options: [
+      { name: "Asset", value: "asset" },
       {
         name: "Audio",
         value: "audio",
@@ -21,6 +27,103 @@ const fields: INodeProperties[] = [
         value: "task",
       },
     ],
+  },
+  {
+    displayName: "Operation",
+    name: "operation",
+    type: "options",
+    default: "upload",
+    noDataExpression: true,
+    displayOptions: { show: { resource: ["asset"] } },
+    options: [
+      {
+        name: "Get",
+        value: "get",
+        description: "Retrieve one owned reference asset",
+        action: "Get a reference asset",
+      },
+      {
+        name: "Get Many",
+        value: "getMany",
+        description: "Retrieve one page of owned reference assets",
+        action: "Get many reference assets",
+      },
+      {
+        name: "Upload",
+        value: "upload",
+        description: "Import a MIDI, image, or video reference",
+        action: "Upload a reference asset",
+      },
+    ],
+  },
+  {
+    displayName: "Asset Type",
+    name: "assetType",
+    type: "options",
+    default: "midi",
+    options: assetTypes,
+    displayOptions: { show: { resource: ["asset"], operation: ["upload"] } },
+  },
+  {
+    displayName: "File URL",
+    name: "assetUrl",
+    type: "string",
+    required: true,
+    default: "",
+    displayOptions: { show: { resource: ["asset"], operation: ["upload"] } },
+    description: "Public HTTPS URL for the selected file type",
+  },
+  {
+    displayName: "Asset ID",
+    name: "assetId",
+    type: "string",
+    required: true,
+    default: "",
+    displayOptions: { show: { resource: ["asset"], operation: ["get"] } },
+  },
+  {
+    displayName: "Type Filter",
+    name: "assetFilter",
+    type: "options",
+    default: "",
+    options: [{ name: "All", value: "" }, ...assetTypes],
+    displayOptions: { show: { resource: ["asset"], operation: ["getMany"] } },
+  },
+  {
+    displayName: "Page",
+    name: "assetPage",
+    type: "number",
+    default: 1,
+    typeOptions: { minValue: 1 },
+    displayOptions: { show: { resource: ["asset"], operation: ["getMany"] } },
+  },
+  {
+    displayName: "Page Size",
+    name: "assetPageSize",
+    type: "number",
+    default: 20,
+    typeOptions: { minValue: 1, maxValue: 100 },
+    displayOptions: { show: { resource: ["asset"], operation: ["getMany"] } },
+  },
+  {
+    displayName: "Reference Asset ID",
+    name: "referenceAssetId",
+    type: "string",
+    default: "",
+    displayOptions: {
+      show: { resource: ["audio"], operation: ["create"], custom: [false] },
+    },
+    description: "Owned asset ID for idea generation using ACE Music v1.1",
+  },
+  {
+    displayName: "Reference Asset Type",
+    name: "referenceAssetType",
+    type: "options",
+    default: "",
+    options: [{ name: "None", value: "" }, ...assetTypes],
+    displayOptions: {
+      show: { resource: ["audio"], operation: ["create"], custom: [false] },
+    },
   },
   {
     displayName: "Operation",
@@ -333,6 +436,8 @@ const fields: INodeProperties[] = [
 ];
 
 const optionalNames = new Set([
+  "referenceAssetId",
+  "referenceAssetType",
   "model",
   "lyricsStyle",
   "uploadName",
