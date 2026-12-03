@@ -8,10 +8,12 @@ import type {
 } from "n8n-workflow";
 import {
   failure,
+  immediateResult,
   object,
   output,
   request,
   requiredText,
+  sameTaskId,
   submissionResult,
   taskResult,
 } from "./helpers";
@@ -143,7 +145,7 @@ export class AceMusic implements INodeType {
                 this,
                 [
                   response.data
-                    ? taskResult(response)
+                    ? immediateResult(response, "assets")
                     : submissionResult(response),
                 ],
                 index,
@@ -151,13 +153,12 @@ export class AceMusic implements INodeType {
             );
         } else if (resource === "task") {
           let body: IDataObject;
+          let requestedIds: string[];
           if (operation === "get") {
+            requestedIds = [requiredText(this.getNodeParameter("taskId", index), "Task ID")];
             body = {
               action: "retrieve",
-              id: requiredText(
-                this.getNodeParameter("taskId", index),
-                "Task ID",
-              ),
+              id: requestedIds[0],
             };
           } else if (operation === "getMany") {
             const ids = requiredText(
@@ -172,6 +173,7 @@ export class AceMusic implements INodeType {
                 this.getNode(),
                 "Provide between 1 and 100 task IDs",
               );
+            requestedIds = ids;
             body = { action: "retrieve_batch", ids };
           } else {
             throw new NodeOperationError(
@@ -192,11 +194,20 @@ export class AceMusic implements INodeType {
               "The service returned an unexpected task list",
             );
           const valid = records.map((record) => object(record));
-          if (valid.some((record) => !record.id && !record.task_id))
-            throw new NodeOperationError(
-              this.getNode(),
-              "The task was not found. Check the task ID and service credential",
-            );
+          const seen: string[] = [];
+          for (const record of valid) {
+            const id = record.id ?? record.task_id;
+            if (typeof id !== "string" || !id.trim())
+              throw new NodeOperationError(this.getNode(), "The task was not found. Check the task ID and service credential");
+            const responseId = object(record.response).task_id;
+            const ids = [record.task_id, responseId].filter((value) => value != null);
+            if (!requestedIds.some((requested) => sameTaskId(requested, id)) ||
+              ids.some((value) => typeof value !== "string" || !sameTaskId(id, value)))
+              throw new NodeOperationError(this.getNode(), "The service returned a different task ID");
+            if (seen.some((previous) => sameTaskId(previous, id)))
+              throw new NodeOperationError(this.getNode(), "The service returned a duplicate task");
+            seen.push(id);
+          }
           result.push(
             ...output(
               this,
@@ -233,7 +244,7 @@ export class AceMusic implements INodeType {
                 [
                   simplify
                     ? response.data !== undefined
-                      ? taskResult(response)
+                      ? immediateResult(response, "lyrics")
                       : submissionResult(response)
                     : response,
                 ],
