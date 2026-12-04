@@ -7,6 +7,7 @@ import type {
   INodeTypeDescription,
 } from "n8n-workflow";
 import {
+  creationResult,
   failure,
   immediateResult,
   object,
@@ -70,6 +71,44 @@ export class AceMusic implements INodeType {
           additionalFields
             ? (additionalFields[name] ?? fallback)
             : this.getNodeParameter(name, index, fallback);
+        const submissionOptions = (body: IDataObject): string | undefined => {
+          const callback = optional("callbackUrl", "");
+          if (typeof callback !== "string")
+            throw new NodeOperationError(
+              this.getNode(),
+              "Callback URL must be a string",
+            );
+          if (callback.trim()) {
+            let url: URL;
+            try {
+              url = new URL(callback.trim());
+            } catch {
+              throw new NodeOperationError(
+                this.getNode(),
+                "Provide a public HTTPS callback URL",
+              );
+            }
+            if (
+              url.protocol !== "https:" ||
+              url.username ||
+              url.password ||
+              url.hash
+            )
+              throw new NodeOperationError(
+                this.getNode(),
+                "Provide a public HTTPS callback URL without credentials or a fragment",
+              );
+            body.callback_url = url.href;
+          }
+          const key = optional("idempotencyKey", "");
+          if (key === "") return undefined;
+          if (typeof key !== "string" || !/^[\x21-\x7e]{1,128}$/.test(key))
+            throw new NodeOperationError(
+              this.getNode(),
+              "Idempotency Key must contain 1–128 visible ASCII characters without spaces",
+            );
+          return key;
+        };
         const resource = this.getNodeParameter("resource", index) as string;
         const operation = this.getNodeParameter("operation", index) as string;
         const simplify = this.getNodeParameter(
@@ -79,6 +118,7 @@ export class AceMusic implements INodeType {
         ) as boolean;
         if (resource === "asset") {
           let body: IDataObject;
+          let idempotencyKey: string | undefined;
           if (operation === "upload") {
             const url = new URL(
               requiredText(
@@ -102,6 +142,9 @@ export class AceMusic implements INodeType {
               url: url.href,
               async: true,
             };
+            const name = String(optional("assetName", "")).trim();
+            if (name) body.name = name;
+            idempotencyKey = submissionOptions(body);
           } else if (operation === "get") {
             body = {
               action: "retrieve",
@@ -128,6 +171,7 @@ export class AceMusic implements INodeType {
             "aceDataAceMusicApi",
             "/acemusic/assets",
             body,
+            idempotencyKey,
           );
           if (!simplify) result.push(...output(this, [response], index));
           else if (operation === "getMany") {
@@ -143,17 +187,13 @@ export class AceMusic implements INodeType {
             result.push(
               ...output(
                 this,
-                [
-                  response.data
-                    ? immediateResult(response, "assets")
-                    : submissionResult(response),
-                ],
+                [creationResult(response, "assets")],
                 index,
               ),
             );
         } else if (resource === "task") {
           let body: IDataObject;
-          let requestedIds: string[];
+          let requestedIds: string[] | null = null;
           if (operation === "get") {
             requestedIds = [requiredText(this.getNodeParameter("taskId", index), "Task ID")];
             body = {
@@ -175,6 +215,57 @@ export class AceMusic implements INodeType {
               );
             requestedIds = ids;
             body = { action: "retrieve_batch", ids };
+          } else if (operation === "history") {
+            const page = this.getNodeParameter("taskPage", index, 1);
+            const pageSize = this.getNodeParameter("taskPageSize", index, 20);
+            if (
+              typeof page !== "number" ||
+              !Number.isInteger(page) ||
+              page < 1 ||
+              page > 10001 ||
+              typeof pageSize !== "number" ||
+              !Number.isInteger(pageSize) ||
+              pageSize < 1 ||
+              pageSize > 100 ||
+              (page - 1) * pageSize > 10000
+            )
+              throw new NodeOperationError(
+                this.getNode(),
+                "Use a valid page and page size within the 10,000-item history window",
+              );
+            const filters = object(this.getNodeParameter("taskFilters", index, {}));
+            body = { action: "list", page, page_size: pageSize };
+            if (filters.type !== undefined && filters.type !== "") {
+              if (filters.type !== "audios" && filters.type !== "lyrics")
+                throw new NodeOperationError(
+                  this.getNode(),
+                  "Select a supported task type",
+                );
+              body.type = filters.type;
+            }
+            for (const [field, parameter] of [
+              ["created_at_min", "createdAtMin"],
+              ["created_at_max", "createdAtMax"],
+            ]) {
+              const value = filters[parameter];
+              if (value !== undefined) {
+                if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
+                  throw new NodeOperationError(
+                    this.getNode(),
+                    "Creation times must be non-negative Unix seconds",
+                  );
+                body[field] = value;
+              }
+            }
+            if (
+              typeof body.created_at_min === "number" &&
+              typeof body.created_at_max === "number" &&
+              body.created_at_min > body.created_at_max
+            )
+              throw new NodeOperationError(
+                this.getNode(),
+                "Created After must not be later than Created Before",
+              );
           } else {
             throw new NodeOperationError(
               this.getNode(),
@@ -187,7 +278,7 @@ export class AceMusic implements INodeType {
             "/acemusic/tasks",
             body,
           );
-          const records = operation === "getMany" ? response.items : [response];
+          const records = operation === "get" ? [response] : response.items;
           if (!Array.isArray(records))
             throw new NodeOperationError(
               this.getNode(),
@@ -201,7 +292,7 @@ export class AceMusic implements INodeType {
               throw new NodeOperationError(this.getNode(), "The task was not found. Check the task ID and service credential");
             const responseId = object(record.response).task_id;
             const ids = [record.task_id, responseId].filter((value) => value != null);
-            if (!requestedIds.some((requested) => sameTaskId(requested, id)) ||
+            if ((requestedIds && !requestedIds.some((requested) => sameTaskId(requested, id))) ||
               ids.some((value) => typeof value !== "string" || !sameTaskId(id, value)))
               throw new NodeOperationError(this.getNode(), "The service returned a different task ID");
             if (seen.some((previous) => sameTaskId(previous, id)))
@@ -366,13 +457,15 @@ export class AceMusic implements INodeType {
                 this.getNode(),
                 "Select a supported audio operation",
               );
+            const idempotencyKey = submissionOptions(body);
             const response = await request(
               this,
               "aceDataAceMusicApi",
               "/acemusic/audios",
               body,
+              idempotencyKey,
             );
-            const normalized = submissionResult(response);
+            const normalized = creationResult(response, "audios", String(body.action));
             result.push(
               ...output(this, [simplify ? normalized : response], index),
             );

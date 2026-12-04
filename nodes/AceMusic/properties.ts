@@ -74,6 +74,14 @@ const fields: INodeProperties[] = [
     description: "Public HTTPS URL for the selected file type",
   },
   {
+    displayName: "Asset Name",
+    name: "assetName",
+    type: "string",
+    default: "",
+    displayOptions: { show: { resource: ["asset"], operation: ["upload"] } },
+    description: "Optional display name for the imported reference asset",
+  },
+  {
     displayName: "Asset ID",
     name: "assetId",
     type: "string",
@@ -203,6 +211,12 @@ const fields: INodeProperties[] = [
         action: "Get a task",
       },
       {
+        name: "Get History",
+        value: "history",
+        description: "Retrieve a page of your audio or lyric task history",
+        action: "Get task history",
+      },
+      {
         name: "Get Many",
         value: "getMany",
         description: "Retrieve existing tasks",
@@ -237,6 +251,62 @@ const fields: INodeProperties[] = [
       },
     },
     description: "Comma-separated task IDs, up to 100",
+  },
+  {
+    displayName: "Page",
+    name: "taskPage",
+    type: "number",
+    default: 1,
+    typeOptions: { minValue: 1, maxValue: 10001 },
+    displayOptions: { show: { resource: ["task"], operation: ["history"] } },
+    description: "History page to retrieve, starting at 1",
+  },
+  {
+    displayName: "Page Size",
+    name: "taskPageSize",
+    type: "number",
+    default: 20,
+    typeOptions: { minValue: 1, maxValue: 100 },
+    displayOptions: { show: { resource: ["task"], operation: ["history"] } },
+    description: "Maximum tasks to return on this page",
+  },
+  {
+    displayName: "Filters",
+    name: "taskFilters",
+    type: "collection",
+    placeholder: "Add Filter",
+    default: {},
+    displayOptions: { show: { resource: ["task"], operation: ["history"] } },
+    options: [
+      {
+        displayName: "Created After",
+        name: "createdAtMin",
+        type: "number",
+        default: 0,
+        typeOptions: { minValue: 0 },
+        description: "Inclusive creation-time lower bound in Unix seconds",
+      },
+      {
+        displayName: "Created Before",
+        name: "createdAtMax",
+        type: "number",
+        default: 0,
+        typeOptions: { minValue: 0 },
+        description: "Inclusive creation-time upper bound in Unix seconds",
+      },
+      {
+        displayName: "Task Type",
+        name: "type",
+        type: "options",
+        default: "",
+        options: [
+          { name: "All", value: "" },
+          { name: "Audio", value: "audios" },
+          { name: "Lyrics", value: "lyrics" },
+        ],
+        description: "Audio includes song creation, uploads, covers, and mashups",
+      },
+    ],
   },
   {
     displayName: "Prompt",
@@ -427,6 +497,33 @@ const fields: INodeProperties[] = [
       "Reference influence from 1 to 100. Incompatible references are rejected without automatic upload or replacement.",
   },
   {
+    displayName: "Callback URL",
+    name: "callbackUrl",
+    type: "string",
+    default: "",
+    displayOptions: {
+      show: {
+        resource: ["audio", "asset"],
+        operation: ["create", "upload", "cover", "mashup"],
+      },
+    },
+    description: "Optional public HTTPS URL to receive the final result",
+  },
+  {
+    displayName: "Idempotency Key",
+    name: "idempotencyKey",
+    type: "string",
+    default: "",
+    displayOptions: {
+      show: {
+        resource: ["audio", "asset"],
+        operation: ["create", "upload", "cover", "mashup"],
+      },
+    },
+    description:
+      "Optional key for the same submission and body; use a different key for each new creation",
+  },
+  {
     displayName: "Simplify",
     name: "simplify",
     type: "boolean",
@@ -436,6 +533,7 @@ const fields: INodeProperties[] = [
 ];
 
 const optionalNames = new Set([
+  "assetName",
   "referenceAssetId",
   "referenceAssetType",
   "model",
@@ -444,7 +542,23 @@ const optionalNames = new Set([
   "anchorAudioId",
   "referenceTitle",
   "audioInfluence",
+  "callbackUrl",
+  "idempotencyKey",
 ]);
+
+const additionalOptions = fields
+  .filter((field) => optionalNames.has(field.name))
+  .map((field) => ({
+    ...field,
+    displayOptions: {
+      show: Object.fromEntries(
+        Object.entries(field.displayOptions?.show ?? {}).map(
+          ([key, value]) => [`/${key}`, value],
+        ),
+      ),
+    },
+  }))
+  .sort((left, right) => left.displayName.localeCompare(right.displayName));
 
 export const properties: INodeProperties[] = [
   ...fields.map((field) =>
@@ -466,18 +580,19 @@ export const properties: INodeProperties[] = [
     displayOptions: {
       show: { "@version": [1.1], resource: ["audio", "lyrics"] },
     },
-    options: fields
-      .filter((field) => optionalNames.has(field.name))
-      .map((field) => ({
-        ...field,
-        displayOptions: {
-          show: Object.fromEntries(
-            Object.entries(field.displayOptions?.show ?? {}).map(
-              ([key, value]) => [`/${key}`, value],
-            ),
-          ),
-        },
-      }))
-      .sort((left, right) => left.displayName.localeCompare(right.displayName)),
+    options: additionalOptions,
+  },
+  {
+    displayName: "Additional Fields",
+    name: "additionalFields",
+    type: "collection",
+    placeholder: "Add Field",
+    default: {},
+    displayOptions: {
+      show: { "@version": [1.1], resource: ["asset"], operation: ["upload"] },
+    },
+    options: additionalOptions.filter((field) =>
+      ["assetName", "callbackUrl", "idempotencyKey"].includes(field.name),
+    ),
   },
 ];

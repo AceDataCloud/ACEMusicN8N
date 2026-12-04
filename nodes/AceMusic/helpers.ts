@@ -89,11 +89,22 @@ export function taskResult(record: IDataObject): IDataObject {
   };
 }
 
-export function immediateResult(response: IDataObject, type: "lyrics" | "assets"): IDataObject {
+export function immediateResult(
+  response: IDataObject,
+  type: "audios" | "lyrics" | "assets",
+  action?: string,
+): IDataObject {
   const state = String(response.state ?? response.status ?? "").toLowerCase();
-  const failed = failureStates.includes(state) || (!state && response.success === false);
-  const terminal = !failed && (successStates.includes(state) || (!state && response.success === true && response.data !== undefined));
-  const incomplete = terminal && !hasExpectedResult({ type }, response.data);
+  const active = activeStates.includes(state);
+  const failed =
+    failureStates.includes(state) || (!active && response.success === false);
+  const terminal =
+    !failed &&
+    !active &&
+    (successStates.includes(state) ||
+      (!state && response.success === true && response.data !== undefined));
+  const incomplete =
+    terminal && !hasExpectedResult({ type, request: { action } }, response.data);
   const complete = terminal && !incomplete;
   return {
     taskId: response.id ?? response.task_id ?? "",
@@ -111,11 +122,27 @@ export function submissionResult(response: IDataObject): IDataObject {
     throw new Error("The service did not return a task ID");
   return {
     taskId: response.task_id,
-    status: "submitted",
+    status:
+      response.status === "submission_unknown" ? "submission_unknown" : "submitted",
     finished: false,
     successful: null,
     traceId: response.trace_id ?? null,
   };
+}
+
+export function creationResult(
+  response: IDataObject,
+  type: "audios" | "lyrics" | "assets",
+  action?: string,
+): IDataObject {
+  if (typeof response.task_id !== "string" || !response.task_id)
+    throw new Error("The service did not return a task ID");
+  const state = String(response.state ?? response.status ?? "").toLowerCase();
+  return response.data !== undefined ||
+    successStates.includes(state) ||
+    failureStates.includes(state)
+    ? immediateResult(response, type, action)
+    : submissionResult(response);
 }
 
 export async function request(
@@ -123,6 +150,7 @@ export async function request(
   credential: string,
   endpoint: string,
   body: IDataObject,
+  idempotencyKey?: string,
 ): Promise<IDataObject> {
   let result: unknown;
   try {
@@ -135,7 +163,10 @@ export async function request(
         body,
         json: true,
         disableFollowRedirect: true,
-        timeout: 60000,
+        timeout: endpoint === "/acemusic/lyrics" ? 100000 : 60000,
+        ...(idempotencyKey
+          ? { headers: { "Idempotency-Key": idempotencyKey } }
+          : {}),
       },
     );
   } catch (error) {
@@ -143,7 +174,12 @@ export async function request(
   }
   const data = object(result);
   const taskRecord = endpoint === "/acemusic/tasks" && typeof data.id === "string";
-  if (!taskRecord && (data.success === false || data.error)) {
+  const partialAudio =
+    endpoint === "/acemusic/audios" &&
+    data.status === "partial_failed" &&
+    typeof data.task_id === "string" &&
+    Array.isArray(data.data);
+  if (!taskRecord && !partialAudio && (data.success === false || data.error)) {
     const error = object(data.error);
     throw new NodeApiError(context.getNode(), {
       message: String(error.message ?? "The service rejected this request"),
