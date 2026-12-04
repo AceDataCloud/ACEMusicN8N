@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { AceMusic } = require("../dist/nodes/AceMusic/AceMusic.node.js");
-const { taskResult } = require("../dist/nodes/AceMusic/helpers.js");
+const { immediateResult, taskResult } = require("../dist/nodes/AceMusic/helpers.js");
 const {
   AceDataAceMusicApi,
 } = require("../dist/credentials/AceDataAceMusicApi.credentials.js");
@@ -459,7 +459,7 @@ test("n8n displays optional fields in the collection only on new nodes", () => {
   );
   assert.deepEqual(
     shown.map((field) => field.name),
-    ["model", "referenceAssetId", "referenceAssetType"],
+    ["callbackUrl", "idempotencyKey", "model", "referenceAssetId", "referenceAssetType"],
   );
 });
 
@@ -524,4 +524,157 @@ test("reference assets use the assets endpoint and the original idea action", as
       [["https://api.acedata.cloud" + path, expected]],
     );
   }
+});
+
+test("task history retrieves one filtered page and preserves task results", async () => {
+  const completed = {
+    id: "song-one", type: "audios", state: "succeeded", finished_at: 1700000010,
+    request: { action: "generate" },
+    response: { success: true, task_id: "song-one", data: [
+      { state: "succeeded", audio_url: "https://example.com/one.mp3" },
+      { state: "succeeded", audio_url: "https://example.com/two.mp3" },
+    ] },
+  };
+  const pending = { id: "song-two", type: "audios", state: "processing", response: { task_id: "song-two" } };
+  const parameters = {
+    resource: "task", operation: "history", taskPage: 2, taskPageSize: 20,
+    taskFilters: { type: "audios", createdAtMin: 0, createdAtMax: 1700000020 },
+  };
+  const response = { items: [completed, pending], count: 25 };
+  for (const simplify of [true, false]) {
+    const { ctx, calls } = context({ ...parameters, simplify }, response, 1.1);
+    const result = (await new AceMusic().execute.call(ctx))[0].map((item) => item.json);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].body, {
+      action: "list", page: 2, page_size: 20, type: "audios",
+      created_at_min: 0, created_at_max: 1700000020,
+    });
+    if (simplify) {
+      assert.equal(result[0].status, "succeeded");
+      assert.equal(result[1].status, "processing");
+    } else assert.deepEqual(result, [completed, pending]);
+  }
+  const empty = context({ resource: "task", operation: "history" }, { items: [], count: 0 }, 1.1);
+  assert.deepEqual((await new AceMusic().execute.call(empty.ctx))[0], []);
+  assert.deepEqual(empty.calls[0].body, { action: "list", page: 1, page_size: 20 });
+});
+
+test("invalid task history filters stop before the network", async () => {
+  for (const extra of [
+    { taskPage: 0 }, { taskPage: 1.5 }, { taskPageSize: 101 },
+    { taskPage: 102, taskPageSize: 100 },
+    { taskFilters: { type: "assets" } },
+    { taskFilters: { createdAtMin: -1 } },
+    { taskFilters: { createdAtMax: Infinity } },
+    { taskFilters: { createdAtMin: 20, createdAtMax: 10 } },
+  ]) {
+    const { ctx, calls } = context({ resource: "task", operation: "history", ...extra }, {}, 1.1);
+    await assert.rejects(new AceMusic().execute.call(ctx));
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("task history rejects inconsistent and duplicate returned identities", async () => {
+  for (const items of [
+    [{ id: "one", response: { task_id: "other" } }],
+    [{ id: "one" }, { id: "one" }],
+    [{ state: "processing" }],
+  ]) {
+    const { ctx, calls } = context({ resource: "task", operation: "history" }, { items }, 1.1);
+    await assert.rejects(new AceMusic().execute.call(ctx));
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("audio and asset submissions send explicit callback and idempotency options", async () => {
+  const options = { callbackUrl: "https://example.com/hook?source=n8n", idempotencyKey: "same-job-42" };
+  const cases = [
+    [{ resource: "audio", operation: "create", prompt: "A song" }, "/acemusic/audios", undefined],
+    [{ resource: "asset", operation: "upload", assetType: "midi", assetUrl: "https://example.com/a.mid" }, "/acemusic/assets", "Piano"],
+  ];
+  for (const [parameters, path, assetName] of cases) {
+    const fields = { ...options, ...(assetName ? { assetName } : {}) };
+    const legacy = context({ ...parameters, ...fields }, { task_id: "task" }, 1);
+    const current = context({ ...parameters, additionalFields: fields }, { task_id: "task" }, 1.1);
+    for (const item of [legacy, current]) {
+      await new AceMusic().execute.call(item.ctx);
+      assert.equal(item.calls.length, 1);
+      assert.equal(item.calls[0].url, "https://api.acedata.cloud" + path);
+      assert.equal(item.calls[0].headers["Idempotency-Key"], options.idempotencyKey);
+      assert.equal(item.calls[0].body.callback_url, options.callbackUrl);
+      if (assetName) assert.equal(item.calls[0].body.name, assetName);
+    }
+    assert.deepEqual(current.calls, legacy.calls);
+  }
+});
+
+test("invalid submission options never create a task", async () => {
+  for (const additionalFields of [
+    { idempotencyKey: "has space" }, { idempotencyKey: "é" },
+    { idempotencyKey: "x".repeat(129) }, { idempotencyKey: "line\nbreak" },
+    { callbackUrl: "http://example.com/hook" }, { callbackUrl: "https://user:pass@example.com/" },
+    { callbackUrl: "https://example.com/#fragment" }, { callbackUrl: "not-a-url" },
+  ]) {
+    const { ctx, calls } = context({ resource: "audio", operation: "create", prompt: "A song", additionalFields }, {}, 1.1);
+    await assert.rejects(new AceMusic().execute.call(ctx));
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("idempotent replay exposes a terminal result without losing partial tracks", async () => {
+  const tracks = [
+    { state: "succeeded", audio_url: "https://example.com/one.mp3" },
+    { state: "succeeded", audio_url: "https://example.com/two.mp3" },
+  ];
+  const parameters = { resource: "audio", operation: "create", prompt: "A song", additionalFields: { idempotencyKey: "same-job" } };
+  const cases = [
+    [{ success: true, status: "succeeded", task_id: "one", data: tracks }, "succeeded", true, 2],
+    [{ success: true, status: "succeeded", task_id: "one", data: tracks.slice(0, 1) }, "failed", false, 1],
+    [{ success: false, status: "partial_failed", task_id: "one", data: tracks.slice(0, 1), error: { code: "partial" } }, "partial_failed", false, 1],
+  ];
+  for (const [response, status, successful, length] of cases) {
+    const simplified = context(parameters, response, 1.1);
+    const value = (await new AceMusic().execute.call(simplified.ctx))[0][0].json;
+    assert.equal(value.status, status);
+    assert.equal(value.finished, true);
+    assert.equal(value.successful, successful);
+    assert.equal(value.data.length, length);
+    const raw = context({ ...parameters, simplify: false }, response, 1.1);
+    assert.deepEqual((await new AceMusic().execute.call(raw.ctx))[0][0].json, response);
+  }
+  const unknown = context(parameters, { task_id: "one", status: "submission_unknown" }, 1.1);
+  const value = (await new AceMusic().execute.call(unknown.ctx))[0][0].json;
+  assert.equal(value.status, "submission_unknown");
+  assert.equal(value.finished, false);
+  assert.equal(unknown.calls.length, 1);
+});
+
+test("an immediate false success flag cannot be reported as successful", () => {
+  const data = [{ text: "Words" }];
+  assert.equal(immediateResult({ status: "succeeded", success: false, data }, "lyrics").successful, false);
+  const processing = immediateResult({ status: "processing", success: false, data }, "lyrics");
+  assert.equal(processing.finished, false);
+  assert.equal(processing.status, "processing");
+});
+
+test("asset upload options appear only for upload and history filters only for history", () => {
+  const { NodeHelpers } = require("n8n-workflow");
+  const description = new AceMusic().description;
+  const visible = (values) => description.properties.filter((field) =>
+    NodeHelpers.displayParameter(values, field, { typeVersion: 1.1 }, description));
+  const upload = { resource: "asset", operation: "upload" };
+  const assetFields = visible(upload).find((field) => field.name === "additionalFields");
+  assert.deepEqual(assetFields.options.filter((field) =>
+    NodeHelpers.displayParameter({}, field, { typeVersion: 1.1 }, description, upload)).map((field) => field.name),
+    ["assetName", "callbackUrl", "idempotencyKey"]);
+  assert.equal(visible({ resource: "asset", operation: "get" }).some((field) => field.name === "additionalFields"), false);
+  assert.equal(visible({ resource: "task", operation: "get" }).some((field) => field.name === "taskFilters"), false);
+  assert.equal(visible({ resource: "task", operation: "history" }).some((field) => field.name === "taskFilters"), true);
+});
+
+test("lyrics request allows the service's synchronous wait budget", async () => {
+  const { ctx, calls } = context({ resource: "lyrics", operation: "create", prompt: "Home" },
+    { success: true, task_id: "lyric", data: [{ text: "Words" }] }, 1.1);
+  await new AceMusic().execute.call(ctx);
+  assert.equal(calls[0].timeout, 100000);
 });
